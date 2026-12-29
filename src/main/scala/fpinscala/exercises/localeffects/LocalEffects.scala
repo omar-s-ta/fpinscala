@@ -3,6 +3,7 @@ package fpinscala.exercises.localeffects
 import scala.reflect.ClassTag
 
 import fpinscala.answers.monads.*
+import scala.collection.immutable.HashMap
 
 object Mutable:
   def quicksort(xs: List[Int]): List[Int] =
@@ -83,7 +84,8 @@ final class STArray[S, A] private (private var value: Array[A]):
 
   // Exercise 14.1
   def fill(xs: Map[Int, A]): ST[S, Unit] =
-    ???
+    xs.foldLeft(ST[S, Unit](())):
+      case (st, (i, a)) => st.flatMap(_ => write(i, a))
 
   def swap(i: Int, j: Int): ST[S, Unit] =
     for
@@ -101,14 +103,49 @@ object STArray:
   def fromList[S, A: ClassTag](xs: List[A]): ST[S, STArray[S, A]] =
     ST(new STArray[S, A](xs.toArray))
 
+final case class STMap[S, K, V] private (private val map: scala.collection.mutable.HashMap[K, V]):
+  def size: ST[S, Int] = ST(map.size)
+  def apply(k: K): ST[S, V] = ST(map(k))
+  def get(k: K): ST[S, Option[V]] = ST(map.get(k))
+  def +=(kv: (K, V)): ST[S, Unit] = ST(map += kv)
+  def -=(k: K): ST[S, Unit] = ST(map -= k)
+
+object STMap:
+  def empty[S, K, V]: ST[S, STMap[S, K, V]] =
+    ST(new STMap(scala.collection.mutable.HashMap.empty))
+
+  def fromMap[S, K, V](m: Map[K, V]): ST[S, STMap[S, K, V]] =
+    ST(new STMap((scala.collection.mutable.HashMap.newBuilder ++= m).result()))
+
 object Immutable:
   // Exercise 14.2
+
+  private def scan[S](l: Int, r: Int, value: Int, a: STArray[S, Int]): ST[S, Int] =
+    (l until r)
+      .foldLeft(ST[S, Int](l)): (s, i) =>
+        for
+          j <- s
+          v <- a.read(i)
+          ns <- if v < value then a.swap(i, j).map(_ => j + 1) else ST[S, Int](j)
+        yield ns
+
   def partition[S](a: STArray[S, Int], l: Int, r: Int, pivot: Int): ST[S, Int] =
-    ???
+    for
+      pivotValue <- a.read(pivot)
+      _ <- a.swap(pivot, r)
+      j <- scan(l, r, pivotValue, a)
+      _ <- a.swap(j, r)
+    yield j
 
   // Exercise 14.2
   def qs[S](a: STArray[S, Int], l: Int, r: Int): ST[S, Unit] =
-    ???
+    if l < r then
+      for
+        pi <- partition(a, l, r, l + (r - l) / 2)
+        _ <- qs(a, l, pi - 1)
+        _ <- qs(a, pi + 1, r)
+      yield ()
+    else ST[S, Unit](())
 
   def quicksort(xs: List[Int]): List[Int] =
     if xs.isEmpty then xs
@@ -123,3 +160,6 @@ object Immutable:
               sorted <- arr.freeze
             yield sorted
       )
+
+@main def quickSort: Unit =
+  println(Immutable.quicksort(List(3, 1, 2)))
